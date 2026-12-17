@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      # installs the package + pipecat-ai + the dev group (pytest, pytest-asyncio, ruff);
+      # tests fake asyncpg at sys.modules level, so the postgres extra is not needed
+      - run: uv sync
+
+      - run: uv run ruff check .
+      - run: uv run pytest

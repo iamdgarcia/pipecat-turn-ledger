@@ -8,7 +8,6 @@ and can be told to fail.
 from __future__ import annotations
 
 import asyncio
-from itertools import pairwise
 
 from pipecat.clocks.system_clock import SystemClock
 from pipecat.frames.frames import Frame, StartFrame

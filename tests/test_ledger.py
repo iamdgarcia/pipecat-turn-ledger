@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     BotStoppedSpeakingFrame,
@@ -11,7 +9,6 @@ from pipecat.frames.frames import (
     FunctionCallInProgressFrame,
     FunctionCallResultFrame,
     InterruptionFrame,
-    StartFrame,
     TextFrame,
     TranscriptionFrame,
     TTSTextFrame,
@@ -21,7 +18,7 @@ from pipecat.frames.frames import (
 from pipecat.processors.frame_processor import FrameDirection
 
 from pipecat_turn_ledger.ledger import TurnLedgerParams, TurnLedgerProcessor
-from tests.conftest import FakeClock, FakeWriter, flush_out, make_ledger
+from tests.conftest import FakeWriter, flush_out, make_ledger
 
 
 async def test_every_frame_passes_through():

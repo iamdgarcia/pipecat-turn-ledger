@@ -7,6 +7,7 @@
 
 # pipecat-turn-ledger
 
+[![CI](https://github.com/iamdgarcia/pipecat-turn-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/iamdgarcia/pipecat-turn-ledger/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Python](https://img.shields.io/pypi/pyversions/pipecat-turn-ledger)](https://pypi.org/project/pipecat-turn-ledger)
 [![Pipecat](https://img.shields.io/Pipecat-1.15.1-brightgreen)](https://github.com/pipecat-ai/pipecat)
