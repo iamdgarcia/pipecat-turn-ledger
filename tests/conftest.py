@@ -1,0 +1,115 @@
+"""Shared fakes: a sink to pass frames through, a manual clock, a writer spy.
+
+The ledger is a frame state machine, so tests drive it with frames and a
+clock with no database anywhere. The writer is a spy that records every call
+and can be told to fail.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from itertools import pairwise
+
+from pipecat.clocks.system_clock import SystemClock
+from pipecat.frames.frames import Frame, StartFrame
+from pipecat.processors.frame_processor import (
+    FrameDirection,
+    FrameProcessor,
+    FrameProcessorSetup,
+)
+from pipecat.utils.asyncio.task_manager import TaskManager
+
+from pipecat_turn_ledger.ledger import TurnLedgerParams, TurnLedgerProcessor
+
+
+class Sink(FrameProcessor):
+    """Collects everything that passes through, and passes it on."""
+
+    def __init__(self):
+        super().__init__()
+        self.frames: list[Frame] = []
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection):
+        await super().process_frame(frame, direction)
+        self.frames.append(frame)
+        await self.push_frame(frame, direction)
+
+
+class FakeClock:
+    """Manual epoch clock: advance(t) moves time forward, in seconds."""
+
+    def __init__(self, start: float = 1_000_000.0):
+        self.t = start
+
+    def __call__(self) -> float:
+        return self.t
+
+    def advance(self, seconds: float):
+        self.t += seconds
+
+
+class FakeWriter:
+    """Records calls; `fail_on` makes the next N writes raise."""
+
+    def __init__(self):
+        self.sessions: list[dict] = []
+        self.turns: list[tuple[str, list[dict]]] = []
+        self.events: list[tuple[str, list[dict]]] = []
+        self.ended: list[tuple[str, float | None]] = []
+        self.fail_on: int | None = None  # index of the call to fail
+        self.calls = 0
+
+    async def write_session(self, session: dict):
+        self._maybe_fail()
+        self.sessions.append(session)
+
+    async def write_turns(self, session_id: str, turns: list[dict]):
+        self._maybe_fail()
+        self.turns.append((session_id, turns))
+
+    async def write_events(self, session_id: str, events: list[dict]):
+        self._maybe_fail()
+        self.events.append((session_id, events))
+
+    async def end_session(self, session_id: str, ended_at: float | None):
+        self._maybe_fail()
+        self.ended.append((session_id, ended_at))
+
+    async def close(self):
+        pass
+
+    def _maybe_fail(self):
+        self.calls += 1
+        if self.fail_on is not None and self.calls > self.fail_on:
+            raise RuntimeError("database gone")
+
+
+async def make_ledger(writer: FakeWriter | None = None, clock: FakeClock | None = None, **params):
+    """A started ledger wired to a sink, with the frames collected."""
+    writer = writer or FakeWriter()
+    clock = clock or FakeClock()
+    processor = TurnLedgerProcessor(
+        params=TurnLedgerParams(writer=writer, clock=clock, **params)
+    )
+    sink = Sink()
+    task_manager = TaskManager(loop=asyncio.get_running_loop())
+    setup = FrameProcessorSetup(
+        clock=SystemClock(), task_manager=task_manager, pipeline_worker=None
+    )
+    await processor.setup(setup)
+    await sink.setup(setup)
+    processor.link(sink)
+
+    async def push(frame: Frame):
+        await processor.process_frame(frame, FrameDirection.DOWNSTREAM)
+        await asyncio.sleep(0)  # let scheduled flush tasks run one step
+
+    await push(StartFrame())
+    return processor, sink, push, writer, clock
+
+
+async def flush_out(processor: TurnLedgerProcessor):
+    """Wait for the flush chain to drain."""
+    while processor._flush_task and not processor._flush_task.done():
+        await processor._flush_task
+        await asyncio.sleep(0)

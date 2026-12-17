@@ -1,0 +1,65 @@
+[project]
+name = "pipecat-turn-ledger"
+version = "0.1.0"
+description = "Every turn of a realtime voice conversation, in Postgres — a Pipecat pass-through processor that persists turns, barge-ins and tool calls, with SQL views for latency, interruptions and tool health. Runs on Neon."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Daniel Garcia Peña", email = "info@iamdgarcia.com" }]
+keywords = [
+    "pipecat",
+    "voice-ai",
+    "postgres",
+    "neon",
+    "conversational-ai",
+    "observability",
+    "latency",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Database",
+]
+
+# The frame state machine needs pipecat only. The Postgres driver is opt-in:
+# the ledger works with any writer, so no database dependency is forced.
+dependencies = [
+    "pipecat-ai>=1.6.0,<2",
+]
+
+[project.optional-dependencies]
+postgres = ["asyncpg>=0.29"]
+
+[project.urls]
+Homepage = "https://github.com/iamdgarcia/pipecat-turn-ledger"
+Repository = "https://github.com/iamdgarcia/pipecat-turn-ledger"
+Issues = "https://github.com/iamdgarcia/pipecat-turn-ledger/issues"
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
+
+[tool.uv]
+default-groups = ["dev"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pipecat_turn_ledger"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+filterwarnings = [
+    "ignore::DeprecationWarning:pipecat.*",
+]
