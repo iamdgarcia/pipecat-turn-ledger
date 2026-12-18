@@ -129,6 +129,27 @@ FROM v_ledger_tool_calls
 WHERE errors > 0 OR duration_ms_p95 > 3000;
 ```
 
+## Example (offline, no database)
+
+From a checkout of this repo:
+
+```bash
+python examples/demo.py
+```
+
+One scripted conversation (a cancellation flow) runs through the ledger with
+the same fakes the test suite uses: `FakeClock` for time, an in-memory
+`FakeWriter` instead of Postgres, and the pass-through `Sink`. No keys, no
+database, nothing leaves the process. It prints the rows the writer would
+persist and the summary numbers the SQL views compute: turns, ttfb, barge-ins,
+tool health.
+
+The demo also makes one property of the data visible: in frame terms a
+backchannel and a barge-in are the same event, user VAD firing while the bot
+speaks. The ledger does not judge intent; the text of the turn that cut in is
+what tells them apart. That is exactly the question `v_ledger_barge_ins`
+answers on real data.
+
 ## Design notes
 
 - **Pass-through, always.** Every frame is pushed downstream exactly as it
