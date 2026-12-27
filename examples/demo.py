@@ -47,7 +47,14 @@ from pipecat.frames.frames import (  # noqa: E402
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
-from tests.conftest import FakeClock, FakeWriter, flush_out, make_ledger, turn_gaps  # noqa: E402
+from tests.conftest import (  # noqa: E402
+    FakeClock,
+    FakeWriter,
+    flush_out,
+    interrupt_costs,
+    make_ledger,
+    turn_gaps,
+)
 
 
 def say(who: str, text: str):
@@ -173,6 +180,7 @@ async def conversation():
     users = [t for t in turns if t["role"] == "user"]
     ttfbs = [t["ttfb_ms"] for t in bots if t["ttfb_ms"] is not None]
     barge = [t for t in bots if t["interrupted"]]
+    costs = interrupt_costs(turns)
     tools = [e["payload"] for e in events if e["kind"] == "tool_call"]
     gaps = turn_gaps(turns)
     bot_g, user_g = gaps["bot"], gaps["user"]
@@ -183,6 +191,12 @@ async def conversation():
     print(f"  ttfb        : {', '.join(map(str, ttfbs))} ms | median {int(median(ttfbs))} ms")
     pct = 100 * len(barge) // len(bots)
     print(f"  barge-ins   : {len(barge)} of {len(bots)} bot turns interrupted ({pct}%)")
+    icost = " | ".join(
+        f'#{c["bot_turn_idx"]}: {round(100 * c["spoken_fraction"])}% of the answer'
+        f" spoken, overlap {round(c['overlap_ms'])} ms"
+        for c in costs
+    )
+    print(f"  interrupt   : {icost}")
     print(f"  tool calls  : {len(tools)}, {sum(1 for t in tools if t['error'])} errors")
     print(
         f"  turn gaps   : to bot {bot_g['gaps']} gaps, p50 {round(bot_g['gap_ms_p50'])} /"
@@ -206,6 +220,14 @@ async def conversation():
     # the barge-in and the backchannel as the two negative gaps to user.
     assert round(bot_g["gap_ms_p50"]) == 420 and round(bot_g["gap_ms_p95"]) == 1780
     assert round(user_g["gap_ms_p50"]) == -300 and bot_g["gaps"] == 5 and neg == 2
+    # v_ledger_interrupt_cost: the two interrupted bot turns. In this fixture
+    # speech_ms == duration_ms (the transport only stops at
+    # BotStoppedSpeakingFrame), so the fraction is 100% and the overlap is
+    # the number that separates the real barge-in (500 ms) from the
+    # backchannel (300 ms); the words live in v_ledger_barge_ins.
+    assert [(c["bot_turn_idx"], c["user_turn_idx"]) for c in costs] == [(3, 4), (5, 6)]
+    assert [round(c["overlap_ms"]) for c in costs] == [500, 300]
+    assert all(c["spoken_fraction"] == 1.0 for c in costs)
     assert processor.dropped_rows == 0 and len(writer.ended) == 1
 
 

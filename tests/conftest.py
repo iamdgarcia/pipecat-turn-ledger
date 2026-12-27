@@ -144,3 +144,30 @@ def turn_gaps(turns: list[dict]) -> dict[str, dict]:
         }
         for role, vals in ((r, sorted(v)) for r, v in gaps.items())
     }
+
+
+def interrupt_costs(turns: list[dict]) -> list[dict]:
+    """The v_{prefix}_interrupt_cost view in Python, over the in-memory turn
+    rows of one session: one row per closed interrupted bot turn, with how
+    much of the bot's answer got through (spoken_fraction = speech_ms over
+    duration_ms) and how long the two voices overlapped (overlap_ms: the
+    bot's row closed after the user's row started). bot_turn_idx joins the
+    words of v_{prefix}_barge_ins; user_turn_idx is the turn that cut in."""
+    rows = sorted(turns, key=lambda t: t["idx"])
+    out = []
+    for i, b in enumerate(rows):
+        if b["role"] != "bot" or not b["interrupted"] or b["ended_at"] is None:
+            continue
+        u = next((t for t in rows[i + 1:] if t["role"] == "user"), None)
+        if u is None:
+            continue  # the LATERAL join is inner: no following user turn, no row
+        out.append({
+            "bot_turn_idx": b["idx"],
+            "bot_speech_ms": b["speech_ms"],
+            "bot_duration_ms": b["duration_ms"],
+            "spoken_fraction": (b["speech_ms"] / b["duration_ms"])
+            if b["duration_ms"] else None,
+            "overlap_ms": (b["ended_at"] - u["started_at"]) * 1000,
+            "user_turn_idx": u["idx"],
+        })
+    return out

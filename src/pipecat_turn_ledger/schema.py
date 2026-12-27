@@ -1,9 +1,9 @@
 """SQL schema created by PostgresLedgerWriter on first connect.
 
-Three tables (sessions, turns, events) and four views for the numbers a
+Three tables (sessions, turns, events) and five views for the numbers a
 voice engineer actually opens a database for: latency, the dead air between
-turns, barge-ins, tool health. Plain Postgres — runs as-is on Neon or any
-other managed Postgres.
+turns, barge-ins, what each barge-in cost the bot's answer, tool health.
+Plain Postgres — runs as-is on Neon or any other managed Postgres.
 """
 
 SCHEMA_SQL = """
@@ -113,6 +113,32 @@ SELECT
 FROM ordered
 WHERE prev_ended_at IS NOT NULL AND started_at IS NOT NULL
 GROUP BY session_id, next_role;
+
+-- The cost of each barge-in: for every interrupted bot turn, how much of
+-- the answer the bot got through (spoken_fraction) and how long the two
+-- voices talked over each other (overlap_ms: the bot's row closes after
+-- the user's row started, so the overlap is the delay of the cut). The
+-- words of the same rows live in v_{prefix}_barge_ins, joinable by
+-- (session_id, bot_turn_idx); this view holds the numbers.
+CREATE OR REPLACE VIEW v_{prefix}_interrupt_cost AS
+SELECT
+  b.session_id,
+  b.idx AS bot_turn_idx,
+  b.speech_ms AS bot_speech_ms,
+  b.duration_ms AS bot_duration_ms,
+  CASE WHEN b.duration_ms > 0
+       THEN b.speech_ms::numeric / b.duration_ms
+  END AS spoken_fraction,
+  (extract(epoch FROM (b.ended_at - u.started_at)) * 1000) AS overlap_ms,
+  u.idx AS user_turn_idx
+FROM {prefix}_turns b
+JOIN LATERAL (
+  SELECT * FROM {prefix}_turns u
+  WHERE u.session_id = b.session_id AND u.idx > b.idx AND u.role = 'user'
+  ORDER BY u.idx
+  LIMIT 1
+) u ON true
+WHERE b.interrupted AND b.ended_at IS NOT NULL;
 """
 
 #: The DDL runs once per writer on connect; views use OR REPLACE so a version
