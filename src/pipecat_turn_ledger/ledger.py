@@ -244,7 +244,11 @@ class TurnLedgerProcessor(FrameProcessor):
             if turn:
                 turn["ended_at"] = now
                 turn["duration_ms"] = int(round((now - turn["started_at"]) * 1000))
-                turn["speech_ms"] = turn["duration_ms"]
+                turn["speech_ms"] = (
+                    turn["speech_ms"]
+                    if turn["speech_ms"] is not None
+                    else turn["duration_ms"]
+                )
                 turn["interrupted"] = self._interrupted
                 self._turns.append(turn)
                 self._open_bot = None
@@ -254,6 +258,10 @@ class TurnLedgerProcessor(FrameProcessor):
 
         if isinstance(frame, InterruptionFrame):
             self._interrupted = True
+            # the pipeline cut stops the audio here, not BotStopped: freeze what got through
+            bot = self._open_bot
+            if bot is not None and bot["speech_ms"] is None:
+                bot["speech_ms"] = int(round((now - bot["started_at"]) * 1000))
             self._events.append({
                 "at": now,
                 "kind": "interruption",

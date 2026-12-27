@@ -123,15 +123,36 @@ async def test_interruption_marks_bot_turn():
     processor, sink, push, writer, clock = await make_ledger()
     await push(TTSTextFrame("let me explain the whole", "sentence"))
     await push(BotStartedSpeakingFrame())
-    await push(InterruptionFrame())
+    clock.advance(1.2)
+    await push(InterruptionFrame())  # the cut: 1.2 s of audio got through
+    clock.advance(0.5)
     await push(BotStoppedSpeakingFrame())
     await push(EndFrame())
     await flush_out(processor)
     all_turns = [t for _, ts in writer.turns for t in ts]
     bot = next(t for t in all_turns if t["role"] == "bot")
     assert bot["interrupted"] is True
+    # speech froze at the interruption; the row still closes at BotStopped
+    assert bot["speech_ms"] == 1200 and bot["duration_ms"] == 1700
     events = [e for _, es in writer.events for e in es]
     assert any(e["kind"] == "interruption" for e in events)
+
+
+async def test_double_interruption_first_wins_and_endframe_keeps_frozen():
+    processor, sink, push, writer, clock = await make_ledger()
+    await push(TTSTextFrame("long answer", "sentence"))
+    await push(BotStartedSpeakingFrame())
+    clock.advance(0.8)
+    await push(InterruptionFrame())
+    clock.advance(0.4)
+    await push(InterruptionFrame())  # second cut: the first one already froze speech
+    await push(EndFrame())  # the session closes with the bot turn still open
+    await flush_out(processor)
+    all_turns = [t for _, ts in writer.turns for t in ts]
+    bot = next(t for t in all_turns if t["role"] == "bot")
+    assert bot["interrupted"] is True
+    assert bot["speech_ms"] == 800  # the first interruption wins
+    assert bot["duration_ms"] == 1200  # the row still spans to the EndFrame
 
 
 async def test_tool_call_duration_and_error():

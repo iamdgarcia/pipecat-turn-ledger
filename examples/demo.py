@@ -220,14 +220,16 @@ async def conversation():
     # the barge-in and the backchannel as the two negative gaps to user.
     assert round(bot_g["gap_ms_p50"]) == 420 and round(bot_g["gap_ms_p95"]) == 1780
     assert round(user_g["gap_ms_p50"]) == -300 and bot_g["gaps"] == 5 and neg == 2
-    # v_ledger_interrupt_cost: the two interrupted bot turns. In this fixture
-    # speech_ms == duration_ms (the transport only stops at
-    # BotStoppedSpeakingFrame), so the fraction is 100% and the overlap is
-    # the number that separates the real barge-in (500 ms) from the
-    # backchannel (300 ms); the words live in v_ledger_barge_ins.
+    # v_ledger_interrupt_cost: the two interrupted bot turns. The ledger
+    # freezes speech_ms at the InterruptionFrame, so spoken_fraction is the
+    # part of the answer that got through before the cut, not a flat 100%:
+    # 1200 of 1700 ms for the real barge-in, 800 of 1100 for the
+    # backchannel. The overlap (500 vs 300 ms) and the words in
+    # v_ledger_barge_ins tell the two events apart.
     assert [(c["bot_turn_idx"], c["user_turn_idx"]) for c in costs] == [(3, 4), (5, 6)]
     assert [round(c["overlap_ms"]) for c in costs] == [500, 300]
-    assert all(c["spoken_fraction"] == 1.0 for c in costs)
+    assert [(c["bot_speech_ms"], c["bot_duration_ms"]) for c in costs] == [(1200, 1700), (800, 1100)]
+    assert [round(100 * c["spoken_fraction"]) for c in costs] == [71, 73]
     assert processor.dropped_rows == 0 and len(writer.ended) == 1
 
 
