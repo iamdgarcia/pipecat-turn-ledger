@@ -1,6 +1,6 @@
 [project]
 name = "pipecat-turn-ledger"
-version = "0.1.0"
+version = "0.2.0"
 description = "Every turn of a realtime voice conversation, in Postgres — a Pipecat pass-through processor that persists turns, barge-ins and tool calls, with SQL views for latency, interruptions and tool health. Runs on Neon."
 readme = "README.md"
 requires-python = ">=3.11"
