@@ -16,7 +16,10 @@ v_ledger_* SQL views compute for this session.
 One thing the demo makes visible: in frame terms a backchannel and a barge-in
 are the same event, user VAD firing while the bot speaks. The ledger does not
 judge intent; the text of the turn that cut in is what tells them apart. That
-is the question v_ledger_barge_ins answers on real data.
+is the question v_ledger_barge_ins answers on real data. The turn gaps
+summary adds the other half: the dead air between turns comes straight from
+the persisted timestamps, and a negative gap is a barge-in in the data, the
+bot's row closing after the user's row already started.
 """
 
 import asyncio
@@ -44,7 +47,7 @@ from pipecat.frames.frames import (  # noqa: E402
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
-from tests.conftest import FakeClock, FakeWriter, flush_out, make_ledger  # noqa: E402
+from tests.conftest import FakeClock, FakeWriter, flush_out, make_ledger, turn_gaps  # noqa: E402
 
 
 def say(who: str, text: str):
@@ -171,6 +174,9 @@ async def conversation():
     ttfbs = [t["ttfb_ms"] for t in bots if t["ttfb_ms"] is not None]
     barge = [t for t in bots if t["interrupted"]]
     tools = [e["payload"] for e in events if e["kind"] == "tool_call"]
+    gaps = turn_gaps(turns)
+    bot_g, user_g = gaps["bot"], gaps["user"]
+    neg = sum(1 for g in gaps.values() for v in g["values_ms"] if v < 0)
 
     print("\nsummary (the numbers the v_ledger_* views compute for this session):")
     print(f"  turns       : {len(turns)} ({len(users)} user, {len(bots)} bot)")
@@ -178,6 +184,12 @@ async def conversation():
     pct = 100 * len(barge) // len(bots)
     print(f"  barge-ins   : {len(barge)} of {len(bots)} bot turns interrupted ({pct}%)")
     print(f"  tool calls  : {len(tools)}, {sum(1 for t in tools if t['error'])} errors")
+    print(
+        f"  turn gaps   : to bot {bot_g['gaps']} gaps, p50 {round(bot_g['gap_ms_p50'])} /"
+        f" p95 {round(bot_g['gap_ms_p95'])} ms | to user {user_g['gaps']} gaps,"
+        f" p50 {round(user_g['gap_ms_p50'])} / p95 {round(user_g['gap_ms_p95'])} ms"
+        f" ({neg} negative: barge-in overlap)"
+    )
     duration = writer.ended[0][1] - writer.sessions[0]["started_at"]
     print(f"  session     : {duration:.2f} s, {processor.dropped_rows} dropped rows")
     print(f"  pass-through: {len(sink.frames)} frames reached the next processor untouched")
@@ -190,6 +202,10 @@ async def conversation():
     # the last ttfb crosses a millisecond that float clock accumulation can
     # split either way (the ledger truncates to int)
     assert ttfbs[4] in (349, 350)
+    # v_ledger_turn_gaps: the tool call shows up as a 2100 ms gap to bot,
+    # the barge-in and the backchannel as the two negative gaps to user.
+    assert round(bot_g["gap_ms_p50"]) == 420 and round(bot_g["gap_ms_p95"]) == 1780
+    assert round(user_g["gap_ms_p50"]) == -300 and bot_g["gaps"] == 5 and neg == 2
     assert processor.dropped_rows == 0 and len(writer.ended) == 1
 
 

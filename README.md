@@ -14,8 +14,8 @@
 
 **What you get:** every turn of your realtime voice conversations in Postgres,
 and the numbers voice engineers actually debug with — response latency
-(time from the user's last word to the bot's mouth opening), barge-ins, tool
-health — as ready-made SQL views.
+(time from the user's last word to the bot's mouth opening), the dead air
+between turns, barge-ins, tool health — as ready-made SQL views.
 
 **What you do:** drop one pass-through processor into your Pipecat pipeline,
 point it at a Postgres connection string, and query. That's the whole
@@ -109,6 +109,7 @@ mid-turn), `tool_call` (paired `FunctionCallInProgressFrame` →
 | `v_ledger_sessions` | turns per session, ttfb p50/p95, interruption rate, talk ratio |
 | `v_ledger_barge_ins` | every interrupted bot turn with the user words that cut it |
 | `v_ledger_tool_calls` | calls, error rate and duration p50/p95 per function |
+| `v_ledger_turn_gaps` | dead air between turns: gap count and p50/p95 to the next speaker (`bot` gap = felt latency, `user` gap = human silence, negative gap = barge-in overlap) |
 
 ```sql
 -- Which sessions had the user waiting longest?
@@ -127,6 +128,15 @@ LIMIT 20;
 SELECT function_name, calls, errors, duration_ms_p95
 FROM v_ledger_tool_calls
 WHERE errors > 0 OR duration_ms_p95 > 3000;
+
+-- Which sessions leave users waiting in the gaps between turns?
+SELECT session_id,
+       max(gap_ms_p95) FILTER (WHERE next_role = 'bot') AS bot_gap_ms_p95,
+       max(gap_ms_p95) FILTER (WHERE next_role = 'user') AS user_gap_ms_p95
+FROM v_ledger_turn_gaps
+GROUP BY session_id
+ORDER BY bot_gap_ms_p95 DESC NULLS LAST
+LIMIT 10;
 ```
 
 ## Example (offline, no database)
@@ -141,8 +151,8 @@ One scripted conversation (a cancellation flow) runs through the ledger with
 the same fakes the test suite uses: `FakeClock` for time, an in-memory
 `FakeWriter` instead of Postgres, and the pass-through `Sink`. No keys, no
 database, nothing leaves the process. It prints the rows the writer would
-persist and the summary numbers the SQL views compute: turns, ttfb, barge-ins,
-tool health.
+persist and the summary numbers the SQL views compute: turns, ttfb,
+barge-ins, tool health, turn gaps.
 
 The demo also makes one property of the data visible: in frame terms a
 backchannel and a barge-in are the same event, user VAD firing while the bot

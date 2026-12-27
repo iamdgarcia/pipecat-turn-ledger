@@ -1,8 +1,9 @@
 """SQL schema created by PostgresLedgerWriter on first connect.
 
-Three tables (sessions, turns, events) and three views for the numbers a
-voice engineer actually opens a database for: latency, barge-ins, tool
-health. Plain Postgres — runs as-is on Neon or any other managed Postgres.
+Three tables (sessions, turns, events) and four views for the numbers a
+voice engineer actually opens a database for: latency, the dead air between
+turns, barge-ins, tool health. Plain Postgres — runs as-is on Neon or any
+other managed Postgres.
 """
 
 SCHEMA_SQL = """
@@ -88,6 +89,30 @@ SELECT
 FROM {prefix}_events
 WHERE kind = 'tool_call'
 GROUP BY session_id, payload->>'function_name';
+
+-- Dead air between turns: for every turn, the gap from the previous turn's
+-- end to this turn's start. Gap to 'bot' is the silence the user waits
+-- through (felt response latency); gap to 'user' is the human's own pause.
+-- A negative gap means the turns overlapped: a barge-in, where the user's
+-- row starts before the bot's row closes.
+CREATE OR REPLACE VIEW v_{prefix}_turn_gaps AS
+WITH ordered AS (
+  SELECT
+    session_id,
+    role AS next_role,
+    started_at,
+    lag(ended_at) OVER (PARTITION BY session_id ORDER BY idx) AS prev_ended_at
+  FROM {prefix}_turns
+)
+SELECT
+  session_id,
+  next_role,
+  count(*) AS gaps,
+  percentile_cont(0.5) WITHIN GROUP (ORDER BY (extract(epoch FROM (started_at - prev_ended_at)) * 1000)) AS gap_ms_p50,
+  percentile_cont(0.95) WITHIN GROUP (ORDER BY (extract(epoch FROM (started_at - prev_ended_at)) * 1000)) AS gap_ms_p95
+FROM ordered
+WHERE prev_ended_at IS NOT NULL AND started_at IS NOT NULL
+GROUP BY session_id, next_role;
 """
 
 #: The DDL runs once per writer on connect; views use OR REPLACE so a version

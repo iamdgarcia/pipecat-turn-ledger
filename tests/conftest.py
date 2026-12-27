@@ -112,3 +112,35 @@ async def flush_out(processor: TurnLedgerProcessor):
     while processor._flush_task and not processor._flush_task.done():
         await processor._flush_task
         await asyncio.sleep(0)
+
+
+def _cont(sorted_vals: list[float], p: float) -> float:
+    """percentile_cont: Postgres' linear interpolation over sorted values."""
+    k = (len(sorted_vals) - 1) * p
+    f = int(k)
+    c = min(f + 1, len(sorted_vals) - 1)
+    return sorted_vals[f] + (sorted_vals[c] - sorted_vals[f]) * (k - f)
+
+
+def turn_gaps(turns: list[dict]) -> dict[str, dict]:
+    """The v_{prefix}_turn_gaps view in Python, over the in-memory turn rows
+    of one session: for consecutive turns by idx, the gap from the previous
+    turn's ended_at to the next turn's started_at, in ms, counted only when
+    both are present (an open turn with ended_at None ends nothing). One
+    result per next_role: gap count, percentile_cont p50/p95, and the raw
+    values (negative = the turns overlapped, e.g. a barge-in)."""
+    rows = sorted(turns, key=lambda t: t["idx"])
+    gaps: dict[str, list[float]] = {}
+    for prev, nxt in zip(rows, rows[1:]):
+        if prev["ended_at"] is None or nxt["started_at"] is None:
+            continue
+        gaps.setdefault(nxt["role"], []).append((nxt["started_at"] - prev["ended_at"]) * 1000)
+    return {
+        role: {
+            "gaps": len(vals),
+            "gap_ms_p50": _cont(vals, 0.5),
+            "gap_ms_p95": _cont(vals, 0.95),
+            "values_ms": vals,
+        }
+        for role, vals in ((r, sorted(v)) for r, v in gaps.items())
+    }
