@@ -171,3 +171,22 @@ def interrupt_costs(turns: list[dict]) -> list[dict]:
             "user_turn_idx": u["idx"],
         })
     return out
+
+
+def sessions(turns: list[dict]) -> dict:
+    """The speak-time columns of the v_{prefix}_sessions view in Python, over
+    the in-memory turn rows of one session: the same coalesce rule as the SQL
+    (speech_ms is the real spoken audio, frozen at the cut for interrupted
+    bot turns; duration_ms is the fallback where the ledger wrote none)."""
+    def speak(role: str) -> int:
+        return sum(
+            t["speech_ms"] if t["speech_ms"] is not None else t["duration_ms"]
+            for t in turns if t["role"] == role
+        )
+
+    user, bot = speak("user"), speak("bot")
+    return {
+        "user_speech_ms": user,
+        "bot_speech_ms": bot,
+        "talk_ratio": bot / user if user > 0 else None,
+    }

@@ -53,6 +53,7 @@ from tests.conftest import (  # noqa: E402
     flush_out,
     interrupt_costs,
     make_ledger,
+    sessions,
     turn_gaps,
 )
 
@@ -204,6 +205,12 @@ async def conversation():
         f" p50 {round(user_g['gap_ms_p50'])} / p95 {round(user_g['gap_ms_p95'])} ms"
         f" ({neg} negative: barge-in overlap)"
     )
+    spk = sessions(turns)
+    ratio = f"{spk['talk_ratio']:.2f}" if spk["talk_ratio"] is not None else "n/a"
+    print(
+        f"  session speech: user {spk['user_speech_ms']} ms,"
+        f" bot {spk['bot_speech_ms']} ms, talk ratio {ratio}"
+    )
     duration = writer.ended[0][1] - writer.sessions[0]["started_at"]
     print(f"  session     : {duration:.2f} s, {processor.dropped_rows} dropped rows")
     print(f"  pass-through: {len(sink.frames)} frames reached the next processor untouched")
@@ -230,6 +237,11 @@ async def conversation():
     assert [round(c["overlap_ms"]) for c in costs] == [500, 300]
     assert [(c["bot_speech_ms"], c["bot_duration_ms"]) for c in costs] == [(1200, 1700), (800, 1100)]
     assert [round(100 * c["spoken_fraction"]) for c in costs] == [71, 73]
+    # v_sessions speak time: user speech is the VAD windows; bot speech is
+    # speech_ms, frozen at each cut (3400 ms actually spoken of the 4200 ms
+    # the rows span), so the talk ratio is the spoken 3400/2800, not 4200/2800.
+    assert (spk["user_speech_ms"], spk["bot_speech_ms"]) == (2800, 3400)
+    assert round(spk["talk_ratio"], 2) == 1.21
     assert processor.dropped_rows == 0 and len(writer.ended) == 1
 
 

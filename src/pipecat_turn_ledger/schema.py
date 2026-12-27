@@ -50,11 +50,12 @@ SELECT
     FILTER (WHERE t.role = 'bot' AND t.ttfb_ms IS NOT NULL) AS ttfb_ms_p50,
   percentile_cont(0.95) WITHIN GROUP (ORDER BY t.ttfb_ms)
     FILTER (WHERE t.role = 'bot' AND t.ttfb_ms IS NOT NULL) AS ttfb_ms_p95,
-  coalesce(sum(t.duration_ms) FILTER (WHERE t.role = 'user'), 0) AS user_speech_ms,
-  coalesce(sum(t.duration_ms) FILTER (WHERE t.role = 'bot'), 0) AS bot_speech_ms,
+  -- speech over duration: speech_ms freezes at the cut (O-0037), duration_ms is the fallback
+  coalesce(sum(coalesce(t.speech_ms, t.duration_ms)) FILTER (WHERE t.role = 'user'), 0) AS user_speech_ms,
+  coalesce(sum(coalesce(t.speech_ms, t.duration_ms)) FILTER (WHERE t.role = 'bot'), 0) AS bot_speech_ms,
   CASE WHEN sum(t.duration_ms) FILTER (WHERE t.role = 'user') > 0
-       THEN sum(t.duration_ms) FILTER (WHERE t.role = 'bot')::numeric
-            / sum(t.duration_ms) FILTER (WHERE t.role = 'user')
+       THEN sum(coalesce(t.speech_ms, t.duration_ms)) FILTER (WHERE t.role = 'bot')::numeric
+            / sum(coalesce(t.speech_ms, t.duration_ms)) FILTER (WHERE t.role = 'user')
   END AS talk_ratio
 FROM {prefix}_sessions s
 LEFT JOIN {prefix}_turns t ON t.session_id = s.id
