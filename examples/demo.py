@@ -5,7 +5,8 @@ Run from a checkout of this repo:
     python examples/demo.py
 
 The script replays the frames a real Pipecat pipeline emits (VAD windows, STT
-finals, TTS text, a tool call, a barge-in, a backchannel) against the same
+finals, TTS text, a tool call, a barge-in, a backchannel, and a hang-up
+that ends the call on a cut answer) against the same
 fakes the test suite uses: FakeClock for time, FakeWriter instead of Postgres,
 and the pass-through Sink from tests/conftest.py. Nothing leaves the process:
 no API keys, no database. The Postgres writer stays opt-in.
@@ -19,7 +20,10 @@ judge intent; the text of the turn that cut in is what tells them apart. That
 is the question v_ledger_barge_ins answers on real data. The turn gaps
 summary adds the other half: the dead air between turns comes straight from
 the persisted timestamps, and a negative gap is a barge-in in the data, the
-bot's row closing after the user's row already started.
+bot's row closing after the user's row already started. And the last scene
+answers the question the README opens with: the bot's sign-off line is cut
+and the caller leaves, the call ends on a cut answer, and v_ledger_hang_ups
+is the view that finds calls that ended on a cut.
 """
 
 import asyncio
@@ -51,6 +55,7 @@ from tests.conftest import (  # noqa: E402
     FakeClock,
     FakeWriter,
     flush_out,
+    hang_ups,
     interrupt_costs,
     make_ledger,
     sessions,
@@ -134,7 +139,7 @@ async def conversation():
     await push(UserStoppedSpeakingFrame())
     await push(BotStoppedSpeakingFrame())
 
-    # 5. Closing: EndFrame seals the session and flushes everything once.
+    # 5. Closing: the user thanks, the bot says goodbye.
     clock.advance(0.4)
     say("user", "Thanks, that's all.")
     await push(UserStartedSpeakingFrame())
@@ -147,6 +152,23 @@ async def conversation():
     await push(BotStartedSpeakingFrame())
     clock.advance(0.4)
     await push(BotStoppedSpeakingFrame())
+
+    # 6. Hang-up: the bot starts one more line, the user cuts it and leaves.
+    # The hang-up itself is not a turn: no user turn follows the cut and no
+    # bot turn either, so the call ends on the cut answer. That is the shape
+    # v_ledger_hang_ups finds, and why it does not filter on a later user
+    # turn: the usual barge-in does create one, hanging up does not.
+    clock.advance(0.5)
+    say("bot", "One more thing, would you rate this call...  [cut, hang-up]")
+    await push(TTSTextFrame("One more thing, would you rate this call out of ten?", "sentence"))
+    await push(BotStartedSpeakingFrame())
+    clock.advance(0.9)
+    await push(InterruptionFrame())
+    clock.advance(0.3)  # the transport needs a beat to stop the cut audio
+    await push(BotStoppedSpeakingFrame())
+
+    # 7. The line is dead: EndFrame seals the session and flushes everything once.
+    clock.advance(0.2)
     await push(EndFrame())
     await flush_out(processor)
 
@@ -182,6 +204,7 @@ async def conversation():
     ttfbs = [t["ttfb_ms"] for t in bots if t["ttfb_ms"] is not None]
     barge = [t for t in bots if t["interrupted"]]
     costs = interrupt_costs(turns)
+    hang = hang_ups(turns, writer.ended[0][1])
     tools = [e["payload"] for e in events if e["kind"] == "tool_call"]
     gaps = turn_gaps(turns)
     bot_g, user_g = gaps["bot"], gaps["user"]
@@ -198,6 +221,12 @@ async def conversation():
         for c in costs
     )
     print(f"  interrupt   : {icost}")
+    hup = " | ".join(
+        f"#{u['bot_turn_idx']}: {round(100 * u['spoken_fraction'])}% of the answer"
+        f" spoken, call closed {round(u['hangup_delay_ms'])} ms after the cut"
+        for u in hang
+    ) or "none: every call ended after a completed bot turn"
+    print(f"  hang-ups    : {hup}")
     print(f"  tool calls  : {len(tools)}, {sum(1 for t in tools if t['error'])} errors")
     print(
         f"  turn gaps   : to bot {bot_g['gaps']} gaps, p50 {round(bot_g['gap_ms_p50'])} /"
@@ -216,17 +245,18 @@ async def conversation():
     print(f"  pass-through: {len(sink.frames)} frames reached the next processor untouched")
 
     # Self-check: the ledger must have recorded exactly the scripted conversation.
-    assert (len(users), len(bots)) == (4, 5)
-    assert len(barge) == 2
+    assert (len(users), len(bots)) == (4, 6)
+    assert len(barge) == 3
     assert len(tools) == 1 and tools[0]["duration_ms"] == 1800 and tools[0]["error"] is None
     assert ttfbs[:4] == [420, 3120, 4020, 300]
-    # the last ttfb crosses a millisecond that float clock accumulation can
+    # the last ttfbs cross a millisecond that float clock accumulation can
     # split either way (the ledger truncates to int)
     assert ttfbs[4] in (349, 350)
+    assert ttfbs[5] in (1249, 1250)
     # v_ledger_turn_gaps: the tool call shows up as a 2100 ms gap to bot,
     # the barge-in and the backchannel as the two negative gaps to user.
-    assert round(bot_g["gap_ms_p50"]) == 420 and round(bot_g["gap_ms_p95"]) == 1780
-    assert round(user_g["gap_ms_p50"]) == -300 and bot_g["gaps"] == 5 and neg == 2
+    assert round(bot_g["gap_ms_p50"]) == 460 and round(bot_g["gap_ms_p95"]) == 1700
+    assert round(user_g["gap_ms_p50"]) == -300 and bot_g["gaps"] == 6 and neg == 2
     # v_ledger_interrupt_cost: the two interrupted bot turns. The ledger
     # freezes speech_ms at the InterruptionFrame, so spoken_fraction is the
     # part of the answer that got through before the cut, not a flat 100%:
@@ -237,11 +267,20 @@ async def conversation():
     assert [round(c["overlap_ms"]) for c in costs] == [500, 300]
     assert [(c["bot_speech_ms"], c["bot_duration_ms"]) for c in costs] == [(1200, 1700), (800, 1100)]
     assert [round(100 * c["spoken_fraction"]) for c in costs] == [71, 73]
+    # v_ledger_hang_ups: the call ends on the cut survey line, the shape the
+    # view exists for. No user turn and no bot turn after the cut: the
+    # interruption itself is the goodbye. The ledger freezes speech_ms at
+    # the cut (900 of the 1200 ms the row spans) and the session row closes
+    # 200 ms after the bot's (teardown of a dead line), which the view
+    # reports as hangup_delay_ms.
+    assert [(u["bot_turn_idx"], round(u["hangup_delay_ms"])) for u in hang] == [(9, 200)]
+    assert (hang[0]["bot_speech_ms"], hang[0]["bot_duration_ms"]) == (900, 1200)
+    assert round(100 * hang[0]["spoken_fraction"]) == 75
     # v_sessions speak time: user speech is the VAD windows; bot speech is
-    # speech_ms, frozen at each cut (3400 ms actually spoken of the 4200 ms
-    # the rows span), so the talk ratio is the spoken 3400/2800, not 4200/2800.
-    assert (spk["user_speech_ms"], spk["bot_speech_ms"]) == (2800, 3400)
-    assert round(spk["talk_ratio"], 2) == 1.21
+    # speech_ms, frozen at each cut (4300 ms actually spoken of the 5400 ms
+    # the rows span), so the talk ratio is the spoken 4300/2800, not 5400/2800.
+    assert (spk["user_speech_ms"], spk["bot_speech_ms"]) == (2800, 4300)
+    assert round(spk["talk_ratio"], 2) == 1.54
     assert processor.dropped_rows == 0 and len(writer.ended) == 1
 
 

@@ -1,9 +1,10 @@
 """SQL schema created by PostgresLedgerWriter on first connect.
 
-Three tables (sessions, turns, events) and five views for the numbers a
+Three tables (sessions, turns, events) and six views for the numbers a
 voice engineer actually opens a database for: latency, the dead air between
-turns, barge-ins, what each barge-in cost the bot's answer, tool health.
-Plain Postgres — runs as-is on Neon or any other managed Postgres.
+turns, barge-ins, what each barge-in cost the bot's answer, which calls
+ended on a cut, tool health. Plain Postgres — runs as-is on Neon or any
+other managed Postgres.
 """
 
 SCHEMA_SQL = """
@@ -140,6 +141,31 @@ JOIN LATERAL (
   LIMIT 1
 ) u ON true
 WHERE b.interrupted AND b.ended_at IS NOT NULL;
+
+-- Calls that ended on a cut: closed sessions whose LAST bot turn was
+-- interrupted with its row closed, so the last time the bot spoke in that
+-- call it never finished the answer. Both hang-up shapes count, with or
+-- without a final user turn; deliberately no NOT EXISTS on a later user
+-- turn: the cut itself usually creates one (the barge-in's transcription),
+-- and filtering it out would hide the typical abandonment.
+CREATE OR REPLACE VIEW v_{prefix}_hang_ups AS
+SELECT
+  b.session_id,
+  b.idx AS bot_turn_idx,
+  b.speech_ms AS bot_speech_ms,
+  b.duration_ms AS bot_duration_ms,
+  CASE WHEN b.duration_ms > 0
+       THEN b.speech_ms::numeric / b.duration_ms
+  END AS spoken_fraction,
+  s.ended_at AS session_ended_at,
+  (extract(epoch FROM (s.ended_at - b.ended_at)) * 1000) AS hangup_delay_ms
+FROM {prefix}_turns b
+JOIN {prefix}_sessions s ON s.id = b.session_id
+WHERE s.ended_at IS NOT NULL
+  AND b.ended_at IS NOT NULL
+  AND b.interrupted
+  AND b.idx = (SELECT max(t.idx) FROM {prefix}_turns t
+               WHERE t.session_id = b.session_id AND t.role = 'bot');
 """
 
 #: The DDL runs once per writer on connect; views use OR REPLACE so a version

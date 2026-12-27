@@ -111,6 +111,7 @@ mid-turn), `tool_call` (paired `FunctionCallInProgressFrame` →
 | `v_ledger_tool_calls` | calls, error rate and duration p50/p95 per function |
 | `v_ledger_turn_gaps` | dead air between turns: gap count and p50/p95 to the next speaker (`bot` gap = felt latency, `user` gap = human silence, negative gap = barge-in overlap) |
 | `v_ledger_interrupt_cost` | what each barge-in cost: per interrupted bot turn, how much of the answer got through (`spoken_fraction`) and how long bot and user talked over each other (`overlap_ms`) |
+| `v_ledger_hang_ups` | calls that ended on a cut: the closed sessions whose last bot turn was interrupted, how much of that answer got through (`spoken_fraction`) and how long after the cut the call itself ended (`hangup_delay_ms`) |
 
 ```sql
 -- Which sessions had the user waiting longest?
@@ -145,6 +146,11 @@ SELECT session_id, bot_turn_idx, spoken_fraction, overlap_ms, user_turn_idx
 FROM v_ledger_interrupt_cost
 ORDER BY overlap_ms DESC NULLS LAST
 LIMIT 20;
+
+-- How many calls end with the bot cut off mid-answer, and how much
+-- of that last answer gets through on average?
+SELECT count(*) AS hang_ups, avg(spoken_fraction) AS avg_spoken_fraction
+FROM v_ledger_hang_ups;
 ```
 
 ## Example (offline, no database)
@@ -167,7 +173,10 @@ backchannel and a barge-in are the same event, user VAD firing while the bot
 speaks. The ledger does not judge intent; the text of the turn that cut in is
 what tells them apart. That is exactly the question `v_ledger_barge_ins`
 answers on real data. `v_ledger_interrupt_cost` adds the numbers: how much of
-the answer was already spoken and how long the two voices overlapped.
+the answer was already spoken and how long the two voices overlapped. And the
+last scene answers the question the Why section opens with: the bot's sign-off
+is cut and the caller leaves, and `v_ledger_hang_ups` is the view that finds
+calls that ended on a cut.
 
 ## Design notes
 

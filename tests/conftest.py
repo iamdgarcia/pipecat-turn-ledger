@@ -190,3 +190,33 @@ def sessions(turns: list[dict]) -> dict:
         "bot_speech_ms": bot,
         "talk_ratio": bot / user if user > 0 else None,
     }
+
+
+def hang_ups(turns: list[dict], session_ended_at: float | None) -> list[dict]:
+    """The v_{prefix}_hang_ups view in Python, over the in-memory turn rows
+    of one session: one row when the session's LAST bot turn was cut
+    (interrupted, row closed) and the session itself is closed, so the last
+    time the bot spoke in that call it never finished the answer. Both
+    hang-up shapes count, the user cutting and leaving (no turn after the
+    cut) and the user cutting, saying a last word and hanging up (a user
+    turn after the cut, no bot after); no filter on that later user turn,
+    the cut itself usually creates one. Unlike the other mirrors this needs
+    the session's end time as a second argument: it is the one number the
+    turn rows do not carry (sessions.ended_at), and None (an open session)
+    means no rows, like the SQL's s.ended_at IS NOT NULL."""
+    if session_ended_at is None:
+        return []
+    bots = [t for t in turns if t["role"] == "bot"]
+    if not bots:
+        return []
+    b = max(bots, key=lambda t: t["idx"])
+    if not b["interrupted"] or b["ended_at"] is None:
+        return []
+    return [{
+        "bot_turn_idx": b["idx"],
+        "bot_speech_ms": b["speech_ms"],
+        "bot_duration_ms": b["duration_ms"],
+        "spoken_fraction": (b["speech_ms"] / b["duration_ms"])
+        if b["duration_ms"] else None,
+        "hangup_delay_ms": (session_ended_at - b["ended_at"]) * 1000,
+    }]
